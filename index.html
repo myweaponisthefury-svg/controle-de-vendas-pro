@@ -2,7 +2,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Gestão de Vendas de Picolés e Estoque (Versão Compartilhável)</title>
+    <title>Gelatti Premium - Vendas & Estoque</title>
+    <meta name="theme-color" content="#db2777">
+    <meta name="description" content="Controle individual de vendas e estoque de picolés.">
+    <link rel="manifest" href="./manifest.webmanifest">
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
@@ -88,8 +91,9 @@
     <div class="p-4 space-y-4">
         
         <div class="text-xs text-gray-500 text-center p-2 bg-gray-100 rounded-lg">
-            ID de Sessão (Usuário): <span id="userIdDisplay" class="font-mono text-gray-700 break-all">Carregando...</span>
+            Armazenamento: <span id="userIdDisplay" class="font-mono text-gray-700 break-all">Carregando...</span>
         </div>
+        <p class="text-xs text-center text-gray-500 -mt-2">Os dados ficam somente neste celular e neste navegador. Não limpe os dados do site.</p>
 
         <div class="grid grid-cols-2 gap-3">
             <div id="caixaAtualCard" class="stat-card cash p-4 rounded-lg">
@@ -243,7 +247,7 @@
 <div id="confirmArchiveModal" class="modal fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
     <div class="bg-white p-6 rounded-xl shadow-2xl max-w-sm w-full">
         <h3 class="text-xl font-bold text-green-700 mb-4">Fechamento do Dia</h3>
-        <p class="text-gray-700 mb-6">Isso **arquivará o relatório de vendas do dia atual** e **zerará as vendas e o estoque** no sistema (mantendo o Troco Inicial). Deseja confirmar o fechamento?</p>
+        <p class="text-gray-700 mb-6">Isso arquivará as vendas do dia e zerará os totais de vendas, mantendo o estoque e o troco inicial. Deseja confirmar o fechamento?</p>
         <div class="flex justify-end space-x-3">
             <button onclick="hideModal('confirmArchiveModal')" class="px-4 py-2 bg-gray-200 text-gray-800 font-semibold rounded-lg hover:bg-gray-300">
                 Cancelar
@@ -308,44 +312,41 @@
 </div>
 
 
-<script type="module">
-    // --- IMPORTAÇÕES DO FIREBASE (Via CDN) ---
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js"; 
-    import { getFirestore, doc, setDoc, onSnapshot, updateDoc, collection, getDocs, query } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-    import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
-    
-    setLogLevel('Debug'); 
-
-    // =======================================================================================
-    // === CONFIGURAÇÃO FIREBASE E ID DO APLICATIVO ===
-    
-    const appId = typeof __app_id !== 'undefined' ? __app_id : 'picole-vendas-compartilhadas';
-    const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
-        // Usar config padrão em modo de teste local
-        apiKey: "YOUR_API_KEY", 
-        authDomain: "YOUR_AUTH_DOMAIN", 
-        projectId: "YOUR_PROJECT_ID", 
-        storageBucket: "YOUR_STORAGE_BUCKET", 
-        messagingSenderId: "YOUR_MESSAGING_SENDER_ID", 
-        appId: "YOUR_APP_ID"
+<script>
+    // Aplicativo 100% local: cada celular mantém seus próprios dados, sem contas ou compartilhamento.
+    const IS_LOCAL_TEST_MODE = true;
+    const STORAGE_PREFIX = 'gelatti_picole_v1';
+    const DB_NAME = 'gelatti_picole_offline';
+    const DB_VERSION = 1;
+    const DB_STORE = 'records';
+    const getTodayId = () => {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
     };
-    const authToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null; 
-
-    const IS_LOCAL_TEST_MODE = (typeof __app_id === 'undefined' || (firebaseConfig.apiKey.includes('YOUR_API_KEY')));
-    
-    const COLLECTION_NAME = 'sales_sessions';
-    const ARCHIVE_COLLECTION_NAME = 'sales_archives';
-    
-    // Utilitário para formatar a data como YYYY-MM-DD (para o ID do documento do dia)
-    const getTodayId = () => new Date().toISOString().slice(0, 10);
-    // =======================================================================================
-
-    
-    let db;
-    let auth;
-    let userId = null; 
-    let isAuthReady = false;
+    let dbPromise = null;
+    const openLocalDB = () => {
+        if (!('indexedDB' in window)) return Promise.resolve(null);
+        if (!dbPromise) dbPromise = new Promise(resolve => {
+            const request = indexedDB.open(DB_NAME, DB_VERSION);
+            request.onupgradeneeded = () => {
+                const db = request.result;
+                if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE);
+            };
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => { console.warn('IndexedDB indisponível; usando armazenamento local alternativo.'); resolve(null); };
+        });
+        return dbPromise;
+    };
+    const idbGet = async key => {
+        const db = await openLocalDB(); if (!db) return null;
+        return new Promise(resolve => { const tx=db.transaction(DB_STORE,'readonly'); const req=tx.objectStore(DB_STORE).get(key); req.onsuccess=()=>resolve(req.result ?? null); req.onerror=()=>resolve(null); });
+    };
+    const idbSet = async (key, value) => {
+        const db = await openLocalDB(); if (!db) return;
+        return new Promise(resolve => { const tx=db.transaction(DB_STORE,'readwrite'); tx.objectStore(DB_STORE).put(value,key); tx.oncomplete=()=>resolve(true); tx.onerror=()=>resolve(false); });
+    };
+    let userId = null;
+    let isAuthReady = true;
 
     // NOVO: Carrinho em tempo real (quantidades a serem vendidas)
     let currentCart = {}; 
@@ -381,37 +382,59 @@
 
     // --- Persistência local (GitHub Pages sem configuração Firebase) ---
     // Os dados ficam neste navegador/dispositivo e são separados por data.
-    const STORAGE_PREFIX = 'gelatti_picole_v1';
     const getLocalDayKey = () => `${STORAGE_PREFIX}:day:${getTodayId()}`;
     const getLocalArchivesKey = () => `${STORAGE_PREFIX}:archives`;
+    const getLocalCartKey = () => `${STORAGE_PREFIX}:cart`;
     const saveLocalData = () => {
-        if (!IS_LOCAL_TEST_MODE) return;
         try {
-            localStorage.setItem(getLocalDayKey(), JSON.stringify(appData));
+            const payload = JSON.stringify(appData);
+            // localStorage grava imediatamente; IndexedDB mantém uma segunda cópia local.
+            localStorage.setItem(getLocalDayKey(), payload);
+            localStorage.setItem(getLocalCartKey(), JSON.stringify(currentCart));
+            idbSet(getLocalDayKey(), payload);
+            idbSet(getLocalCartKey(), JSON.stringify(currentCart));
         } catch (error) {
             console.error('Não foi possível salvar os dados localmente:', error);
-            showMessage('Não foi possível salvar. Verifique o espaço disponível no navegador.', 'error');
+            showMessage('Falha ao salvar. Não feche a página; verifique o espaço do navegador.', 'error');
         }
     };
-    const loadLocalData = () => {
+    const loadLocalData = async () => {
         try {
-            const saved = localStorage.getItem(getLocalDayKey());
-            appData = saved
-                ? { ...INITIAL_DAY_DATA, ...JSON.parse(saved), stock: { ...DEFAULT_STOCK, ...(JSON.parse(saved).stock || {}) } }
+            let saved = await idbGet(getLocalDayKey());
+            if (!saved) saved = localStorage.getItem(getLocalDayKey());
+            // Migra dados gravados pela versão anterior, que usava a data UTC.
+            if (!saved) {
+                const legacyUtcKey = `${STORAGE_PREFIX}:day:${new Date().toISOString().slice(0, 10)}`;
+                saved = await idbGet(legacyUtcKey);
+                if (!saved) saved = localStorage.getItem(legacyUtcKey);
+            }
+            const parsed = saved ? JSON.parse(saved) : null;
+            appData = parsed
+                ? { ...INITIAL_DAY_DATA, ...parsed, stock: { ...DEFAULT_STOCK, ...(parsed.stock || {}) } }
                 : { ...INITIAL_DAY_DATA };
+            let cartSaved = await idbGet(getLocalCartKey());
+            if (!cartSaved) cartSaved = localStorage.getItem(getLocalCartKey());
+            currentCart = cartSaved ? JSON.parse(cartSaved) : {};
         } catch (error) {
             console.error('Erro ao recuperar dados locais:', error);
             appData = { ...INITIAL_DAY_DATA };
+            currentCart = {};
             showMessage('Não foi possível ler os dados salvos neste navegador.', 'error');
         }
     };
-    const loadLocalArchives = () => {
-        try { return JSON.parse(localStorage.getItem(getLocalArchivesKey()) || '[]'); }
-        catch (error) { console.error(error); return []; }
+    const loadLocalArchives = async () => {
+        try {
+            let saved = await idbGet(getLocalArchivesKey());
+            if (!saved) saved = localStorage.getItem(getLocalArchivesKey());
+            return saved ? JSON.parse(saved) : [];
+        } catch (error) { console.error(error); return []; }
     };
-    const saveLocalArchives = (archives) => {
-        try { localStorage.setItem(getLocalArchivesKey(), JSON.stringify(archives)); }
-        catch (error) {
+    const saveLocalArchives = async (archives) => {
+        try {
+            const payload = JSON.stringify(archives);
+            localStorage.setItem(getLocalArchivesKey(), payload);
+            await idbSet(getLocalArchivesKey(), payload);
+        } catch (error) {
             console.error('Erro ao salvar histórico local:', error);
             showMessage('Não foi possível salvar o histórico no navegador.', 'error');
         }
@@ -486,12 +509,14 @@
         }
 
         currentCart[productId] = currentQty + 1;
+        saveLocalData();
         updateCartUI();
     };
 
     // Limpa o carrinho
     window.clearCart = () => {
         currentCart = {};
+        saveLocalData();
         updateCartUI();
         showMessage('Carrinho limpo.', 'success');
     };
@@ -903,7 +928,7 @@
             const existingIndex = archives.findIndex(a => a.dateId === archiveData.dateId);
             if (existingIndex >= 0) archives[existingIndex] = archiveData;
             else archives.push(archiveData);
-            saveLocalArchives(archives);
+            await saveLocalArchives(archives);
 
             const trocoToKeep = appData.trocoInicial;
             appData = {
@@ -962,7 +987,7 @@
         archivesList.innerHTML = '<p class="text-center text-gray-500">Buscando histórico...</p>';
 
         if (IS_LOCAL_TEST_MODE) {
-            const archives = loadLocalArchives().sort((a, b) => (b.closingTimestamp || 0) - (a.closingTimestamp || 0));
+            const archives = (await loadLocalArchives()).sort((a, b) => (b.closingTimestamp || 0) - (a.closingTimestamp || 0));
             if (archives.length === 0) {
                 archivesList.innerHTML = '<p class="text-center text-gray-500">Nenhum histórico arquivado encontrado.</p>';
                 return;
@@ -1028,13 +1053,14 @@
 
     const listenForData = () => {
         if (IS_LOCAL_TEST_MODE) {
-            loadLocalData();
-            userId = localStorage.getItem(`${STORAGE_PREFIX}:user`) || `local-${crypto.randomUUID()}`;
-            localStorage.setItem(`${STORAGE_PREFIX}:user`, userId);
-            userIdDisplay.textContent = `Local: ${userId}`;
-            saveLocalData();
-            updateUI(appData);
-            showMessage("Salvamento automático ativado neste navegador.", 'success');
+            userId = 'armazenamento-local';
+            userIdDisplay.textContent = 'Dados privados deste navegador';
+            loadLocalData().then(() => {
+                saveLocalData();
+                updateUI(appData);
+                updateCartUI();
+                showMessage('Salvamento local ativado neste celular.', 'success');
+            });
             return;
         }
         
@@ -1065,39 +1091,17 @@
     };
 
     const initApp = async () => {
-        try {
-            if (IS_LOCAL_TEST_MODE) {
-                listenForData();
-                return;
-            }
-            const app = initializeApp(firebaseConfig);
-            db = getFirestore(app);
-            auth = getAuth(app);
-            
-            // 1. Autenticação
-            if (authToken) {
-                await signInWithCustomToken(auth, authToken);
-            } else {
-                await signInAnonymously(auth);
-            }
-
-            // 2. Listener de Estado de Autenticação (obrigatório para pegar o userId)
-            onAuthStateChanged(auth, (user) => {
-                if (user) {
-                    userId = user.uid;
-                    isAuthReady = true;
-                    userIdDisplay.textContent = userId;
-                    listenForData();
-                } else {
-                    userId = crypto.randomUUID(); // Fallback para ID local se falhar, mas o Firestore não funcionará sem autenticação.
-                    userIdDisplay.textContent = `Anon-ID: ${userId}`;
-                    showMessage("Aviso: Falha na autenticação do Firebase. Operação não persistente.", 'error');
-                }
-            });
-
-        } catch (error) {
-            console.error("Erro de inicialização ou autenticação do Firebase:", error);
-            showMessage("Erro crítico no Firebase. Verifique a chave de API.", 'error');
+        listenForData();
+        // Solicita ao navegador proteção contra descarte automático do armazenamento.
+        if (navigator.storage && navigator.storage.persist) {
+            try {
+                const granted = await navigator.storage.persist();
+                console.info(granted ? 'Armazenamento persistente autorizado.' : 'O navegador não autorizou armazenamento persistente.');
+            } catch (e) { console.info('Persistência protegida não disponível neste navegador.'); }
+        }
+        // Registra o service worker para permitir abrir o aplicativo sem internet após a primeira visita.
+        if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+            navigator.serviceWorker.register('./sw.js').catch(err => console.warn('Modo offline não pôde ser ativado:', err));
         }
     };
 
