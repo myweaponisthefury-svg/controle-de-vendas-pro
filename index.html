@@ -379,6 +379,44 @@
 
     let appData = {...INITIAL_DAY_DATA}; // Dados da sessão atual
 
+    // --- Persistência local (GitHub Pages sem configuração Firebase) ---
+    // Os dados ficam neste navegador/dispositivo e são separados por data.
+    const STORAGE_PREFIX = 'gelatti_picole_v1';
+    const getLocalDayKey = () => `${STORAGE_PREFIX}:day:${getTodayId()}`;
+    const getLocalArchivesKey = () => `${STORAGE_PREFIX}:archives`;
+    const saveLocalData = () => {
+        if (!IS_LOCAL_TEST_MODE) return;
+        try {
+            localStorage.setItem(getLocalDayKey(), JSON.stringify(appData));
+        } catch (error) {
+            console.error('Não foi possível salvar os dados localmente:', error);
+            showMessage('Não foi possível salvar. Verifique o espaço disponível no navegador.', 'error');
+        }
+    };
+    const loadLocalData = () => {
+        try {
+            const saved = localStorage.getItem(getLocalDayKey());
+            appData = saved
+                ? { ...INITIAL_DAY_DATA, ...JSON.parse(saved), stock: { ...DEFAULT_STOCK, ...(JSON.parse(saved).stock || {}) } }
+                : { ...INITIAL_DAY_DATA };
+        } catch (error) {
+            console.error('Erro ao recuperar dados locais:', error);
+            appData = { ...INITIAL_DAY_DATA };
+            showMessage('Não foi possível ler os dados salvos neste navegador.', 'error');
+        }
+    };
+    const loadLocalArchives = () => {
+        try { return JSON.parse(localStorage.getItem(getLocalArchivesKey()) || '[]'); }
+        catch (error) { console.error(error); return []; }
+    };
+    const saveLocalArchives = (archives) => {
+        try { localStorage.setItem(getLocalArchivesKey(), JSON.stringify(archives)); }
+        catch (error) {
+            console.error('Erro ao salvar histórico local:', error);
+            showMessage('Não foi possível salvar o histórico no navegador.', 'error');
+        }
+    };
+
     // --- Elementos do DOM ---
     const caixaAtualValue = document.getElementById('caixaAtualValue');
     const vendasPixValue = document.getElementById('vendasPixValue');
@@ -571,8 +609,9 @@
         appData.stock = newStock;
         
         if (IS_LOCAL_TEST_MODE) {
+            saveLocalData();
             updateUI();
-            showMessage("Estoque atualizado em memória (Modo de Teste)!", 'error');
+            showMessage("Estoque salvo neste navegador!", 'success');
             return;
         }
 
@@ -671,7 +710,8 @@
         if (IS_LOCAL_TEST_MODE) {
             // Atualiza localmente no modo de teste
             appData = { ...appData, ...updates };
-            showMessage(`Venda de ${formatCurrency(totalRevenue)} (${type}) registrada localmente.`, 'success');
+            saveLocalData();
+            showMessage(`Venda de ${formatCurrency(totalRevenue)} (${type}) registrada e salva!`, 'success');
             clearCart();
             updateUI();
             return;
@@ -829,8 +869,9 @@
         appData.trocoInicial = newTroco;
 
         if (IS_LOCAL_TEST_MODE) {
+            saveLocalData();
             updateUI();
-            showMessage("Troco inicial salvo localmente.", 'success');
+            showMessage("Troco inicial salvo neste navegador.", 'success');
             return;
         }
         
@@ -850,7 +891,30 @@
         hideModal('confirmArchiveModal');
         
         if (IS_LOCAL_TEST_MODE) {
-            showMessage("Fechamento de dia desabilitado no Modo de Teste Local.", 'error');
+            const archiveData = {
+                ...appData,
+                dateId: getTodayId(),
+                closedBy: userId,
+                closingTimestamp: Date.now(),
+                totalRevenue: parseFloat(((appData.vendasDinheiro || 0) + (appData.vendasPix || 0)).toFixed(2)),
+                netDeposit: parseFloat((((appData.vendasDinheiro || 0) + (appData.vendasPix || 0)) - (appData.totalCommissionAccrued || 0)).toFixed(2)),
+            };
+            const archives = loadLocalArchives();
+            const existingIndex = archives.findIndex(a => a.dateId === archiveData.dateId);
+            if (existingIndex >= 0) archives[existingIndex] = archiveData;
+            else archives.push(archiveData);
+            saveLocalArchives(archives);
+
+            const trocoToKeep = appData.trocoInicial;
+            appData = {
+                ...INITIAL_DAY_DATA,
+                trocoInicial: trocoToKeep,
+                stock: { ...appData.stock },
+            };
+            saveLocalData();
+            currentCart = {};
+            updateUI();
+            showMessage("Dia arquivado e nova sessão iniciada. Dados salvos!", 'success');
             return;
         }
         
@@ -898,7 +962,23 @@
         archivesList.innerHTML = '<p class="text-center text-gray-500">Buscando histórico...</p>';
 
         if (IS_LOCAL_TEST_MODE) {
-            archivesList.innerHTML = '<p class="text-center text-red-500 font-semibold">O histórico arquivado não está disponível no Modo de Teste Local.</p>';
+            const archives = loadLocalArchives().sort((a, b) => (b.closingTimestamp || 0) - (a.closingTimestamp || 0));
+            if (archives.length === 0) {
+                archivesList.innerHTML = '<p class="text-center text-gray-500">Nenhum histórico arquivado encontrado.</p>';
+                return;
+            }
+            archivesList.innerHTML = archives.map(archive => `
+                <div class="p-4 bg-white rounded-xl shadow-lg border-l-4 border-indigo-500">
+                    <h4 class="text-xl font-bold text-indigo-700">Fechamento: ${archive.dateId}</h4>
+                    <p class="text-sm text-gray-500 mb-2">Arquivado em: ${new Date(archive.closingTimestamp).toLocaleDateString('pt-BR')} ${formatTimestamp(archive.closingTimestamp)}</p>
+                    <div class="grid grid-cols-2 gap-2 text-sm mt-3">
+                        <p><strong>Receita Total:</strong> <span class="text-pink-600 font-bold">${formatCurrency(archive.totalRevenue)}</span></p>
+                        <p><strong>Depósito Líquido:</strong> <span class="text-green-600 font-bold">${formatCurrency(archive.netDeposit)}</span></p>
+                        <p><strong>Comissão Total:</strong> <span class="text-red-600 font-bold">${formatCurrency(archive.totalCommissionAccrued)}</span></p>
+                        <p><strong>Troco Inicial:</strong> ${formatCurrency(archive.trocoInicial)}</p>
+                    </div>
+                </div>
+            `).join('');
             return;
         }
 
@@ -948,8 +1028,13 @@
 
     const listenForData = () => {
         if (IS_LOCAL_TEST_MODE) {
-            showMessage("Modo de Teste Local Ativo. Dados não serão salvos.", 'error');
-            updateUI(appData); // Renderiza os dados iniciais do modo de teste
+            loadLocalData();
+            userId = localStorage.getItem(`${STORAGE_PREFIX}:user`) || `local-${crypto.randomUUID()}`;
+            localStorage.setItem(`${STORAGE_PREFIX}:user`, userId);
+            userIdDisplay.textContent = `Local: ${userId}`;
+            saveLocalData();
+            updateUI(appData);
+            showMessage("Salvamento automático ativado neste navegador.", 'success');
             return;
         }
         
@@ -981,6 +1066,10 @@
 
     const initApp = async () => {
         try {
+            if (IS_LOCAL_TEST_MODE) {
+                listenForData();
+                return;
+            }
             const app = initializeApp(firebaseConfig);
             db = getFirestore(app);
             auth = getAuth(app);
