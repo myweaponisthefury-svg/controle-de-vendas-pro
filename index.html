@@ -432,11 +432,16 @@
     const saveLocalArchives = async (archives) => {
         try {
             const payload = JSON.stringify(archives);
+            // O localStorage é a gravação principal e imediata; IndexedDB é uma cópia extra.
             localStorage.setItem(getLocalArchivesKey(), payload);
+            const savedCheck = localStorage.getItem(getLocalArchivesKey());
+            if (savedCheck !== payload) throw new Error('A conferência do histórico salvo falhou.');
             await idbSet(getLocalArchivesKey(), payload);
+            return true;
         } catch (error) {
             console.error('Erro ao salvar histórico local:', error);
-            showMessage('Não foi possível salvar o histórico no navegador.', 'error');
+            showMessage('Não foi possível salvar o histórico. O dia não foi fechado; tente novamente.', 'error');
+            return false;
         }
     };
 
@@ -924,11 +929,14 @@
                 totalRevenue: parseFloat(((appData.vendasDinheiro || 0) + (appData.vendasPix || 0)).toFixed(2)),
                 netDeposit: parseFloat((((appData.vendasDinheiro || 0) + (appData.vendasPix || 0)) - (appData.totalCommissionAccrued || 0)).toFixed(2)),
             };
-            const archives = loadLocalArchives();
+            // IMPORTANTE: loadLocalArchives é assíncrona; sem await, archives seria uma Promise
+            // e o fechamento falhava antes de gravar o histórico.
+            const archives = await loadLocalArchives();
             const existingIndex = archives.findIndex(a => a.dateId === archiveData.dateId);
             if (existingIndex >= 0) archives[existingIndex] = archiveData;
             else archives.push(archiveData);
-            await saveLocalArchives(archives);
+            const archiveSaved = await saveLocalArchives(archives);
+            if (!archiveSaved) return;
 
             const trocoToKeep = appData.trocoInicial;
             appData = {

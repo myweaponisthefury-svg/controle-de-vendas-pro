@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gelatti-offline-v1';
+const CACHE_NAME = 'gelatti-offline-v2';
 const APP_SHELL = ['./', './index.html', './manifest.webmanifest'];
 
 self.addEventListener('install', event => {
