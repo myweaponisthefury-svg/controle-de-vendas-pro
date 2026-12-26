@@ -400,20 +400,20 @@
     };
     const loadLocalData = async () => {
         try {
-            let saved = await idbGet(getLocalDayKey());
-            if (!saved) saved = localStorage.getItem(getLocalDayKey());
+            let saved = localStorage.getItem(getLocalDayKey());
+            if (!saved) saved = await idbGet(getLocalDayKey());
             // Migra dados gravados pela versão anterior, que usava a data UTC.
             if (!saved) {
                 const legacyUtcKey = `${STORAGE_PREFIX}:day:${new Date().toISOString().slice(0, 10)}`;
-                saved = await idbGet(legacyUtcKey);
-                if (!saved) saved = localStorage.getItem(legacyUtcKey);
+                saved = localStorage.getItem(legacyUtcKey);
+                if (!saved) saved = await idbGet(legacyUtcKey);
             }
             const parsed = saved ? JSON.parse(saved) : null;
             appData = parsed
                 ? { ...INITIAL_DAY_DATA, ...parsed, stock: { ...DEFAULT_STOCK, ...(parsed.stock || {}) } }
                 : { ...INITIAL_DAY_DATA };
-            let cartSaved = await idbGet(getLocalCartKey());
-            if (!cartSaved) cartSaved = localStorage.getItem(getLocalCartKey());
+            let cartSaved = localStorage.getItem(getLocalCartKey());
+            if (!cartSaved) cartSaved = await idbGet(getLocalCartKey());
             currentCart = cartSaved ? JSON.parse(cartSaved) : {};
         } catch (error) {
             console.error('Erro ao recuperar dados locais:', error);
@@ -424,8 +424,8 @@
     };
     const loadLocalArchives = async () => {
         try {
-            let saved = await idbGet(getLocalArchivesKey());
-            if (!saved) saved = localStorage.getItem(getLocalArchivesKey());
+            let saved = localStorage.getItem(getLocalArchivesKey());
+            if (!saved) saved = await idbGet(getLocalArchivesKey());
             return saved ? JSON.parse(saved) : [];
         } catch (error) { console.error(error); return []; }
     };
@@ -436,7 +436,8 @@
             localStorage.setItem(getLocalArchivesKey(), payload);
             const savedCheck = localStorage.getItem(getLocalArchivesKey());
             if (savedCheck !== payload) throw new Error('A conferência do histórico salvo falhou.');
-            await idbSet(getLocalArchivesKey(), payload);
+            const idbSaved = await idbSet(getLocalArchivesKey(), payload);
+            if (idbSaved === false) console.warn('Cópia IndexedDB falhou; histórico principal está no localStorage.');
             return true;
         } catch (error) {
             console.error('Erro ao salvar histórico local:', error);
@@ -944,8 +945,8 @@
                 trocoInicial: trocoToKeep,
                 stock: { ...appData.stock },
             };
-            saveLocalData();
             currentCart = {};
+            saveLocalData();
             updateUI();
             showMessage("Dia arquivado e nova sessão iniciada. Dados salvos!", 'success');
             return;
